@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Nomination;
 use App\Models\NominationCategory;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -15,6 +16,10 @@ new class extends Component {
     public ?int $categoryId = null;
     public bool $isEditMode = false;
     public bool $showModal = false;
+
+    /** Bulk */
+    public array $selected = [];
+    public bool $selectAll = false;
 
     #[Validate('required|min:3|max:255')]
     public string $name = '';
@@ -55,6 +60,72 @@ new class extends Component {
         return NominationCategory::latest()->paginate(10);
     }
 
+    /* ---------- BULK ---------- */
+
+    public function updatedSelectAll($value): void
+    {
+        $this->selected = $value
+            ? $this->categories->pluck('id')->map(fn ($id) => (string) $id)->toArray()
+            : [];
+    }
+
+    public function updatedSelected(): void
+    {
+        $pageIds = $this->categories->pluck('id')->map(fn ($id) => (string) $id)->toArray();
+        $this->selectAll = count($pageIds) > 0 && count(array_diff($pageIds, $this->selected)) === 0;
+    }
+
+    public function bulkActivate(): void
+    {
+        if (empty($this->selected)) return;
+        NominationCategory::whereIn('id', $this->selected)->update(['is_active' => true]);
+        $count = count($this->selected);
+        $this->resetSelection();
+        session()->flash('message', "{$count} categories activated.");
+    }
+
+    public function bulkDeactivate(): void
+    {
+        if (empty($this->selected)) return;
+        NominationCategory::whereIn('id', $this->selected)->update(['is_active' => false]);
+        $count = count($this->selected);
+        $this->resetSelection();
+        session()->flash('message', "{$count} categories deactivated.");
+    }
+
+    public function bulkDelete(): void
+    {
+        if (empty($this->selected)) return;
+
+        Nomination::whereIn('nomination_category_id', $this->selected)
+            ->get()
+            ->each(function ($nom) {
+                if ($nom->profile_image) {
+                    Storage::disk('public')->delete($nom->profile_image);
+                }
+            });
+
+        $categories = NominationCategory::whereIn('id', $this->selected)->get();
+        foreach ($categories as $cat) {
+            if ($cat->thumbnail) {
+                Storage::disk('public')->delete($cat->thumbnail);
+            }
+            $cat->delete();
+        }
+
+        $count = $categories->count();
+        $this->resetSelection();
+        session()->flash('message', "{$count} categories deleted.");
+    }
+
+    private function resetSelection(): void
+    {
+        $this->selected  = [];
+        $this->selectAll = false;
+    }
+
+    /* ---------- CRUD ---------- */
+
     public function create(): void
     {
         $this->resetValidation();
@@ -84,15 +155,8 @@ new class extends Component {
         $this->showModal  = true;
     }
 
-    public function removeThumbnail(): void
-    {
-        $this->thumbnail = null;
-    }
-
-    public function removeExistingThumbnail(): void
-    {
-        $this->existingThumbnail = null;
-    }
+    public function removeThumbnail(): void { $this->thumbnail = null; }
+    public function removeExistingThumbnail(): void { $this->existingThumbnail = null; }
 
     public function save(): void
     {
@@ -126,7 +190,6 @@ new class extends Component {
         );
 
         $this->showModal = false;
-        $this->dispatch('$refresh');
         session()->flash('message', $this->isEditMode
             ? 'Category updated successfully.'
             : 'Category created successfully.');
@@ -135,6 +198,15 @@ new class extends Component {
     public function delete(int $id): void
     {
         $category = NominationCategory::findOrFail($id);
+
+        Nomination::where('nomination_category_id', $category->id)
+            ->get()
+            ->each(function ($nom) {
+                if ($nom->profile_image) {
+                    Storage::disk('public')->delete($nom->profile_image);
+                }
+            });
+
         if ($category->thumbnail) {
             Storage::disk('public')->delete($category->thumbnail);
         }
@@ -187,10 +259,41 @@ new class extends Component {
     {{-- Table --}}
     <div class="bg-gray-800 rounded-xl shadow-xl border border-gray-700 overflow-hidden">
         @if ($this->categories->count() > 0)
+            @if (count($selected) > 0)
+                <div class="p-4 bg-yellow-500/10 border-b border-yellow-500/30 flex flex-wrap items-center justify-between gap-3">
+                    <div class="text-sm text-yellow-300 font-semibold">
+                        {{ count($selected) }} selected
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <button wire:click="bulkActivate"
+                                class="px-3 py-1.5 bg-green-500/20 hover:bg-green-500/30 border border-green-500/40 text-green-300 text-xs font-bold rounded-lg">
+                            Activate
+                        </button>
+                        <button wire:click="bulkDeactivate"
+                                class="px-3 py-1.5 bg-gray-500/20 hover:bg-gray-500/30 border border-gray-500/40 text-gray-300 text-xs font-bold rounded-lg">
+                            Deactivate
+                        </button>
+                        <button wire:click="bulkDelete"
+                                wire:confirm="Delete {{ count($selected) }} categories? All associated nominees will also be deleted."
+                                class="px-3 py-1.5 bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-300 text-xs font-bold rounded-lg">
+                            Delete Selected
+                        </button>
+                        <button wire:click="$set('selected', [])"
+                                class="px-3 py-1.5 text-gray-400 hover:text-white text-xs font-semibold">
+                            Clear
+                        </button>
+                    </div>
+                </div>
+            @endif
+
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-gray-700">
                     <thead class="bg-gray-900/50">
                         <tr>
+                            <th class="px-6 py-4 w-10">
+                                <input type="checkbox" wire:model.live="selectAll"
+                                       class="w-4 h-4 rounded bg-gray-900 border-gray-600 text-yellow-500 focus:ring-yellow-500">
+                            </th>
                             <th class="px-6 py-4 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider">Category</th>
                             <th class="px-6 py-4 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider">Slug</th>
                             <th class="px-6 py-4 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider">Status</th>
@@ -200,6 +303,10 @@ new class extends Component {
                     <tbody class="divide-y divide-gray-700">
                         @foreach ($this->categories as $category)
                             <tr wire:key="cat-{{ $category->id }}" class="hover:bg-gray-700/50 transition-colors">
+                                <td class="px-6 py-4 whitespace-nowrap">
+                                    <input type="checkbox" value="{{ $category->id }}" wire:model.live="selected"
+                                           class="w-4 h-4 rounded bg-gray-900 border-gray-600 text-yellow-500 focus:ring-yellow-500">
+                                </td>
                                 <td class="px-6 py-4 whitespace-nowrap">
                                     <div class="flex items-center gap-4">
                                         @if ($category->thumbnail)

@@ -45,6 +45,8 @@ Route::middleware(['auth'])->group(function () {
 
         Route::livewire('/payouts', 'admin::payouts')->name('payouts');
 
+        Route::livewire('/reset-data', 'admin::reset-data')->name('reset-data');
+
     });
 
     // Staffs Routes

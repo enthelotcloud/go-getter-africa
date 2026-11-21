@@ -43,6 +43,10 @@
                             {{ __('payouts') }}
                         </flux:sidebar.item>
 
+                        <flux:sidebar.item icon="arrow-path" :href="route('admin.reset-data')" :current="request()->routeIs('admin.reset-data')" wire:navigate>
+                            {{ __('Reset Data') }}
+                        </flux:sidebar.item>
+
                     @elseif(auth()->user()->isStaff())
                         <flux:sidebar.item icon="home" :href="route('staff.dashboard')" :current="request()->routeIs('staff.dashboard')" wire:navigate>
                             {{ __('Dashboard') }}

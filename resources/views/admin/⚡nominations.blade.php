@@ -17,6 +17,10 @@ new class extends Component {
     public bool $isEditMode = false;
     public bool $showModal = false;
 
+    /** Bulk */
+    public array $selected = [];
+    public bool $selectAll = false;
+
     #[Validate('required|exists:nomination_categories,id')]
     public $nomination_category_id = '';
 
@@ -68,6 +72,63 @@ new class extends Component {
         return Nomination::with('category')->latest()->paginate(10);
     }
 
+    /* ---------- BULK ---------- */
+
+    public function updatedSelectAll($value): void
+    {
+        $this->selected = $value
+            ? $this->nominations->pluck('id')->map(fn ($id) => (string) $id)->toArray()
+            : [];
+    }
+
+    public function updatedSelected(): void
+    {
+        $pageIds = $this->nominations->pluck('id')->map(fn ($id) => (string) $id)->toArray();
+        $this->selectAll = count($pageIds) > 0 && count(array_diff($pageIds, $this->selected)) === 0;
+    }
+
+    public function bulkActivate(): void
+    {
+        if (empty($this->selected)) return;
+        Nomination::whereIn('id', $this->selected)->update(['is_active' => true]);
+        $count = count($this->selected);
+        $this->resetSelection();
+        session()->flash('message', "{$count} nominees activated.");
+    }
+
+    public function bulkDeactivate(): void
+    {
+        if (empty($this->selected)) return;
+        Nomination::whereIn('id', $this->selected)->update(['is_active' => false]);
+        $count = count($this->selected);
+        $this->resetSelection();
+        session()->flash('message', "{$count} nominees deactivated.");
+    }
+
+    public function bulkDelete(): void
+    {
+        if (empty($this->selected)) return;
+
+        $nominees = Nomination::whereIn('id', $this->selected)->get();
+        foreach ($nominees as $nom) {
+            if ($nom->profile_image) {
+                Storage::disk('public')->delete($nom->profile_image);
+            }
+            $nom->delete();
+        }
+        $count = $nominees->count();
+        $this->resetSelection();
+        session()->flash('message', "{$count} nominees deleted.");
+    }
+
+    private function resetSelection(): void
+    {
+        $this->selected  = [];
+        $this->selectAll = false;
+    }
+
+    /* ---------- CRUD ---------- */
+
     public function generateCode(): void
     {
         if (empty($this->code)) {
@@ -114,15 +175,8 @@ new class extends Component {
         $this->showModal  = true;
     }
 
-    public function removeProfileImage(): void
-    {
-        $this->profile_image = null;
-    }
-
-    public function removeExistingProfileImage(): void
-    {
-        $this->existingProfileImage = null;
-    }
+    public function removeProfileImage(): void { $this->profile_image = null; }
+    public function removeExistingProfileImage(): void { $this->existingProfileImage = null; }
 
     public function save(): void
     {
@@ -224,10 +278,41 @@ new class extends Component {
     {{-- Table --}}
     <div class="bg-gray-800 rounded-xl shadow-xl border border-gray-700 overflow-hidden">
         @if ($this->nominations->count() > 0)
+            @if (count($selected) > 0)
+                <div class="p-4 bg-yellow-500/10 border-b border-yellow-500/30 flex flex-wrap items-center justify-between gap-3">
+                    <div class="text-sm text-yellow-300 font-semibold">
+                        {{ count($selected) }} selected
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <button wire:click="bulkActivate"
+                                class="px-3 py-1.5 bg-green-500/20 hover:bg-green-500/30 border border-green-500/40 text-green-300 text-xs font-bold rounded-lg">
+                            Activate
+                        </button>
+                        <button wire:click="bulkDeactivate"
+                                class="px-3 py-1.5 bg-gray-500/20 hover:bg-gray-500/30 border border-gray-500/40 text-gray-300 text-xs font-bold rounded-lg">
+                            Deactivate
+                        </button>
+                        <button wire:click="bulkDelete"
+                                wire:confirm="Delete {{ count($selected) }} nominees? Their profile images and votes will also be removed."
+                                class="px-3 py-1.5 bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-300 text-xs font-bold rounded-lg">
+                            Delete Selected
+                        </button>
+                        <button wire:click="$set('selected', [])"
+                                class="px-3 py-1.5 text-gray-400 hover:text-white text-xs font-semibold">
+                            Clear
+                        </button>
+                    </div>
+                </div>
+            @endif
+
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-gray-700">
                     <thead class="bg-gray-900/50">
                         <tr>
+                            <th class="px-6 py-4 w-10">
+                                <input type="checkbox" wire:model.live="selectAll"
+                                       class="w-4 h-4 rounded bg-gray-900 border-gray-600 text-yellow-500 focus:ring-yellow-500">
+                            </th>
                             <th class="px-6 py-4 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider">Nominee</th>
                             <th class="px-6 py-4 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider">Category</th>
                             <th class="px-6 py-4 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider">Credentials</th>
@@ -239,6 +324,10 @@ new class extends Component {
                     <tbody class="divide-y divide-gray-700">
                         @foreach ($this->nominations as $nominee)
                             <tr wire:key="nom-{{ $nominee->id }}" class="hover:bg-gray-700/50 transition-colors">
+                                <td class="px-6 py-4 whitespace-nowrap">
+                                    <input type="checkbox" value="{{ $nominee->id }}" wire:model.live="selected"
+                                           class="w-4 h-4 rounded bg-gray-900 border-gray-600 text-yellow-500 focus:ring-yellow-500">
+                                </td>
                                 <td class="px-6 py-4 whitespace-nowrap">
                                     <div class="flex items-center gap-4">
                                         @if ($nominee->profile_image)
@@ -338,7 +427,6 @@ new class extends Component {
                     </div>
 
                     <div class="px-6 py-5 space-y-6 max-h-[70vh] overflow-y-auto">
-                        {{-- Core fields --}}
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
                             <div>
                                 <label class="block text-sm font-medium text-gray-300">Category *</label>
@@ -388,7 +476,6 @@ new class extends Component {
                             </div>
                         </div>
 
-                        {{-- Image --}}
                         <div class="border-t border-gray-700 pt-5"
                              x-data="{ isUploading: false, progress: 0 }"
                              x-on:livewire-upload-start="isUploading = true"
@@ -440,7 +527,6 @@ new class extends Component {
                             </div>
                         </div>
 
-                        {{-- Bio --}}
                         <div class="border-t border-gray-700 pt-5">
                             <label class="block text-sm font-medium text-gray-300">Bio (Optional)</label>
                             <textarea wire:model="bio" rows="3"
@@ -448,7 +534,6 @@ new class extends Component {
                             @error('bio') <span class="text-xs text-red-400 mt-1 block">{{ $message }}</span> @enderror
                         </div>
 
-                        {{-- Socials --}}
                         <div class="border-t border-gray-700 pt-5">
                             <h4 class="text-sm font-medium text-gray-300 mb-3">Social Profiles (Optional)</h4>
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -467,7 +552,6 @@ new class extends Component {
                             @error('website_url')   <span class="text-xs text-red-400 mt-1 block">{{ $message }}</span> @enderror
                         </div>
 
-                        {{-- Active --}}
                         <div class="border-t border-gray-700 pt-5">
                             <label class="relative inline-flex items-center cursor-pointer">
                                 <input type="checkbox" wire:model="is_active" class="sr-only peer">
