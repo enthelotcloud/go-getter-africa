@@ -1,7 +1,10 @@
 <?php
 
+use App\Exports\NominationVotesExport;
+use App\Exports\VotesExport;
 use App\Models\Nomination;
 use App\Models\NominationCategory;
+use App\Models\Setting;
 use App\Models\Transaction;
 use App\Models\Vote;
 use App\Models\Wallet;
@@ -9,6 +12,7 @@ use Livewire\Component;
 use Livewire\Attributes\Computed;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Maatwebsite\Excel\Facades\Excel;
 
 new class extends Component {
     public bool $showModal = false;
@@ -27,6 +31,114 @@ new class extends Component {
             'payouts'      => Transaction::whereIn('type', ['b2c_withdrawal', 'admin_withdrawal'])->count(),
             'wallets'      => Wallet::count(),
         ];
+    }
+
+    /* ========== NEW: voting pause ========== */
+
+    #[Computed]
+    public function votingPaused(): bool
+    {
+        return Setting::where('key', 'voting_paused')->value('value') === '1';
+    }
+
+    public function togglePause(): void
+    {
+        $paused = $this->votingPaused;
+
+        Setting::updateOrCreate(
+            ['key' => 'voting_paused'],
+            ['value' => $paused ? '0' : '1']
+        );
+
+        // Unlist every nominee from public pages when pausing, restore when resuming.
+        Nomination::query()->update(['is_active' => $paused]);
+
+        unset($this->votingPaused);
+        session()->flash('message', $paused
+            ? 'Voting resumed — nominees re-activated.'
+            : 'Voting paused — all nominees unlisted.');
+    }
+
+    /* ========== NEW: exports ========== */
+
+    public function exportNominationVotes()
+    {
+        return Excel::download(
+            new NominationVotesExport(),
+            'nomination-votes-' . now()->format('Ymd-His') . '.xlsx'
+        );
+    }
+
+    public function exportVotes()
+    {
+        return Excel::download(
+            new VotesExport(),
+            'votes-' . now()->format('Ymd-His') . '.xlsx'
+        );
+    }
+
+    /* ========== NEW: export-and-reset ========== */
+
+    public function exportAndExecute()
+    {
+        if ($this->password !== '1001') {
+            $this->errorMessage = 'Incorrect password. Access denied.';
+            return;
+        }
+
+        // Save backup to disk BEFORE deleting anything.
+        $rows = Nomination::with('category')
+            ->orderByDesc('total_votes')
+            ->get()
+            ->map(fn ($n) => [
+                $n->id,
+                $n->name,
+                $n->code,
+                $n->category->name ?? 'Uncategorized',
+                $n->company_or_show ?? '',
+                $n->total_votes,
+                $n->is_active ? 'Yes' : 'No',
+                $n->created_at?->toDateTimeString(),
+            ])
+            ->toArray();
+
+        $filename = 'backup-' . now()->format('Ymd-His') . '.csv';
+        $tempPath = storage_path('app/' . $filename);
+        $handle   = fopen($tempPath, 'w');
+
+        fputcsv($handle, [
+            'ID', 'Nominee Name', 'Code', 'Category',
+            'Company / Show', 'Total Votes', 'Active', 'Created At',
+        ]);
+
+        foreach ($rows as $row) {
+            fputcsv($handle, $row);
+        }
+        fclose($handle);
+
+        // Now run the reset.
+        $type = $this->resetType;
+
+        try {
+            DB::transaction(function () use ($type) {
+                match ($type) {
+                    'categories' => $this->resetCategories(),
+                    'nominees'   => $this->resetNominations(),
+                    'payouts'    => $this->resetPayouts(),
+                    'all'        => $this->resetAll(),
+                    default      => null,
+                };
+            });
+        } catch (\Throwable $e) {
+            @unlink($tempPath);
+            $this->errorMessage = 'Error: ' . $e->getMessage();
+            return;
+        }
+
+        $this->closeModal();
+        session()->flash('message', 'Backup downloaded and reset completed.');
+
+        return response()->download($tempPath)->deleteFileAfterSend(true);
     }
 
     public function openModal(string $type): void
@@ -168,6 +280,50 @@ new class extends Component {
             </button>
         </div>
     @endif
+
+    {{-- ========== NEW: Pause toggle + Export buttons ========== --}}
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+
+        {{-- Pause/Resume --}}
+        <div class="p-5 rounded-2xl border {{ $this->votingPaused ? 'bg-yellow-500/10 border-yellow-500/40' : 'bg-gray-800 border-gray-700' }}">
+            <div class="flex items-center justify-between gap-4">
+                <div>
+                    <div class="font-bold text-white">
+                        {{ $this->votingPaused ? 'Voting is PAUSED' : 'Voting is LIVE' }}
+                    </div>
+                    <div class="text-xs text-gray-400 mt-1">
+                        {{ $this->votingPaused ? 'All nominees are hidden from public pages.' : 'Nominees are accepting votes.' }}
+                    </div>
+                </div>
+                <button wire:click="togglePause" wire:loading.attr="disabled" wire:target="togglePause"
+                        class="px-4 py-2 text-sm font-bold rounded-lg shrink-0 transition-colors {{ $this->votingPaused
+                            ? 'bg-green-600 hover:bg-green-500 text-white shadow-lg shadow-green-600/30'
+                            : 'bg-yellow-500 hover:bg-yellow-400 text-gray-900 shadow-lg shadow-yellow-500/20' }}">
+                    <span wire:loading.remove wire:target="togglePause">
+                        {{ $this->votingPaused ? 'Resume Voting' : 'Pause Voting' }}
+                    </span>
+                    <span wire:loading wire:target="togglePause">…</span>
+                </button>
+            </div>
+        </div>
+
+        {{-- Export only --}}
+        <div class="p-5 rounded-2xl bg-gray-800 border border-gray-700">
+            <div class="font-bold text-white mb-3">Download data (no delete)</div>
+            <div class="flex flex-wrap gap-2">
+                <button wire:click="exportNominationVotes" wire:loading.attr="disabled" wire:target="exportNominationVotes"
+                        class="px-4 py-2 bg-yellow-500 hover:bg-yellow-400 text-gray-900 text-sm font-bold rounded-lg transition-colors disabled:opacity-60">
+                    <span wire:loading.remove wire:target="exportNominationVotes">Nominees &amp; Votes (.xlsx)</span>
+                    <span wire:loading wire:target="exportNominationVotes">Building…</span>
+                </button>
+                <button wire:click="exportVotes" wire:loading.attr="disabled" wire:target="exportVotes"
+                        class="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white text-sm font-bold rounded-lg border border-gray-600 transition-colors disabled:opacity-60">
+                    <span wire:loading.remove wire:target="exportVotes">Vote Log (.xlsx)</span>
+                    <span wire:loading wire:target="exportVotes">Building…</span>
+                </button>
+            </div>
+        </div>
+    </div>
 
     {{-- Warning banner --}}
     <div class="mb-6 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 flex items-start gap-3">
@@ -348,6 +504,14 @@ new class extends Component {
                         <span wire:loading wire:target="execute">Processing…</span>
                     </button>
                 </div>
+
+                {{-- ========== NEW: Export & Reset button ========== --}}
+                <button type="button" wire:click="exportAndExecute"
+                        wire:loading.attr="disabled" wire:target="exportAndExecute"
+                        class="w-full mt-3 px-4 py-3 bg-yellow-500 hover:bg-yellow-400 text-gray-900 font-bold rounded-xl shadow-lg shadow-yellow-500/30 disabled:opacity-60">
+                    <span wire:loading.remove wire:target="exportAndExecute">Download backup &amp; Reset (recommended)</span>
+                    <span wire:loading wire:target="exportAndExecute">Exporting, then resetting…</span>
+                </button>
             </form>
         </div>
     </div>
