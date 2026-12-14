@@ -47,6 +47,8 @@ Route::middleware(['auth'])->group(function () {
 
         Route::livewire('/reset-data', 'admin::reset-data')->name('reset-data');
 
+        Route::livewire('/votes', 'admin::votes')->name('votes');
+
     });
 
     // Staffs Routes

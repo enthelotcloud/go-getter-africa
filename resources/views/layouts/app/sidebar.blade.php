@@ -39,6 +39,10 @@
                             {{ __('Wallets') }}
                         </flux:sidebar.item>
 
+                        <flux:sidebar.item icon="arrow-trending-up" :href="route('admin.votes')" :current="request()->routeIs('admin.votes')" wire:navigate>
+                            {{ __('Votes') }}
+                        </flux:sidebar.item>
+
                         <flux:sidebar.item icon="arrow-up-tray" :href="route('admin.payouts')" :current="request()->routeIs('admin.payouts')" wire:navigate>
                             {{ __('payouts') }}
                         </flux:sidebar.item>

@@ -1,4 +1,5 @@
 <?php
+
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
@@ -6,8 +7,20 @@ use Illuminate\Database\Eloquent\Model;
 class Vote extends Model
 {
     protected $fillable = [
-        'user_id', 'guest_phone', 'nomination_id', 'nomination_category_id',
-        'tokens_spent', 'commission_earned_kes', 'transaction_id', 'ip_address'
+        'user_id',
+        'guest_phone',
+        'source',
+        'payer_name',
+        'payer_phone',
+        'payment_method',
+        'notes',
+        'awarded_by',
+        'nomination_id',
+        'nomination_category_id',
+        'tokens_spent',
+        'commission_earned_kes',
+        'transaction_id',
+        'ip_address',
     ];
 
     public function user()
