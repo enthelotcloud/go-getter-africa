@@ -3,6 +3,10 @@
 @section('content')
 <div class="bg-slate-950 text-white selection:bg-red-600/30 min-h-screen">
 
+    {{-- 🎄 CHRISTMAS BRANDING — comment out this line after the holidays --}}
+    @include('partials.christmas')
+
+
     {{-- Hero Slider Section --}}
     <section x-data="{
                 activeSlide: 0,
@@ -123,7 +127,7 @@
 
             {{-- The component handles the grid and the "View All" link --}}
             <livewire:projects-home />
-            
+
         </div>
     </section>
 
